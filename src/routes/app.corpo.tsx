@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
 import { formatLocalDate, getLocalDate } from "@/lib/utils";
+import { activityFactorFor } from "@/lib/activity-factor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -528,15 +529,7 @@ function CorpoPage() {
   // TDEE Local Calculation
   const localTdee = useMemo(() => {
     if (!localBmr) return null;
-    let factor = 1.2;
-    if (sessionsPerWeek >= 1 && sessionsPerWeek < 3) {
-      factor = 1.375;
-    } else if (sessionsPerWeek >= 3 && sessionsPerWeek < 5) {
-      factor = 1.55;
-    } else if (sessionsPerWeek >= 5) {
-      factor = 1.725;
-    }
-    return Math.round(localBmr * factor);
+    return Math.round(localBmr * activityFactorFor(sessionsPerWeek));
   }, [localBmr, sessionsPerWeek]);
 
   return (

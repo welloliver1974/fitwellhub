@@ -2,6 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getLocalDate, getLocalDateMinusDays, todayBoundsSaoPaulo, calculateAge, inferDateFromRelativeText } from "@/lib/utils";
+import {
+  activityFactorFor,
+  activityLabelFor,
+  countTrainingDays,
+  sessionsPerWeekFrom,
+} from "@/lib/activity-factor";
 import { estimateActiveCaloriesFromSteps } from "@/lib/google-fit-utils";
 import {
   callAiChatCompletion,
@@ -3102,29 +3108,19 @@ Responda EXCLUSIVAMENTE em formato JSON com o schema:
         }
       }
 
-      // 4. Sessões de treino nos últimos 28 dias
+      // 4. Sessões de treino nos últimos 28 dias — contar DIAS distintos, não linhas
       const twentyEightDaysAgo = getLocalDateMinusDays(28);
       const { data: recentWorkouts } = await supabase
         .from("workout_sessions")
-        .select("id")
+        .select("completed_at")
         .eq("user_id", userId)
         .gte("completed_at", twentyEightDaysAgo + "T00:00:00");
 
-      const totalWorkouts = recentWorkouts?.length || 0;
-      const sessionsPerWeek = Math.round((totalWorkouts / 4) * 10) / 10;
+      const trainingDays28d = countTrainingDays(recentWorkouts);
+      const sessionsPerWeek = Math.round(sessionsPerWeekFrom(recentWorkouts) * 10) / 10;
 
-      let activityFactor = 1.2;
-      let activityLabel = "Sedentário (< 1 treino/sem)";
-      if (sessionsPerWeek >= 1 && sessionsPerWeek < 3) {
-        activityFactor = 1.375;
-        activityLabel = "Levemente Ativo (1 a 2,9 treinos/sem)";
-      } else if (sessionsPerWeek >= 3 && sessionsPerWeek < 5) {
-        activityFactor = 1.55;
-        activityLabel = "Moderadamente Ativo (3 a 4,9 treinos/sem)";
-      } else if (sessionsPerWeek >= 5) {
-        activityFactor = 1.725;
-        activityLabel = "Muito Ativo (≥ 5 treinos/sem)";
-      }
+      const activityFactor = activityFactorFor(sessionsPerWeek);
+      const activityLabel = activityLabelFor(activityFactor);
 
       const tdee = bmr ? Math.round(bmr * activityFactor) : null;
 
@@ -3145,7 +3141,7 @@ Responda EXCLUSIVAMENTE em formato JSON com o schema:
       if (bmr && tdee) {
         msg += `🔥 **Taxa Metabólica Basal (TMB - Mifflin-St Jeor):** ~${bmr} kcal/dia\n`;
         msg += `⚡ **Fator de Atividade:** ${activityFactor.toFixed(3)} (${activityLabel})\n`;
-        msg += `🏋️‍♂️ **Frequência de treinos:** ${totalWorkouts} treinos nos últimos 28 dias (~${sessionsPerWeek} treinos/semana)\n`;
+        msg += `🏋️‍♂️ **Frequência de treinos:** ${trainingDays28d} dias de treino nos últimos 28 dias (~${sessionsPerWeek} treinos/semana)\n`;
         msg += `🎯 **Gasto Energético Diário (TDEE):** ~${tdee} kcal/dia\n\n`;
       }
 
@@ -3172,7 +3168,7 @@ Responda EXCLUSIVAMENTE em formato JSON com o schema:
           activity_factor: activityFactor,
           activity_label: activityLabel,
           sessions_per_week: sessionsPerWeek,
-          total_workouts_last_28_days: totalWorkouts,
+          total_workouts_last_28_days: trainingDays28d,
           tdee,
         },
         goals: userGoals || null,

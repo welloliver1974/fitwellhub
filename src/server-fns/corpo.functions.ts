@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getLocalDate, getLocalDateMinusDays } from "@/lib/utils";
+import { activityFactorFor, sessionsPerWeekFrom } from "@/lib/activity-factor";
 import {
   callAiChatCompletion,
   fetchAiSettings,
@@ -76,25 +77,17 @@ export const calculateTdee = createServerFn({ method: "POST" })
       bmr = 10 * latestWeight + 6.25 * height - 5 * age - 161;
     }
 
-    // 4. Activity Factor based on workout sessions in last 28 days
+    // 4. Activity Factor based on DISTINCT TRAINING DAYS in last 28 days
+    //    (não contar linhas: um treino grava várias — ficha + cada etapa de cardio)
     const twentyEightDaysAgo = getLocalDateMinusDays(28);
     const { data: workouts } = await supabase
       .from("workout_sessions")
-      .select("id")
+      .select("completed_at")
       .eq("user_id", userId)
       .gte("completed_at", twentyEightDaysAgo + "T00:00:00");
 
-    const totalWorkouts = workouts?.length ?? 0;
-    const sessionsPerWeek = totalWorkouts / 4;
-
-    let activityFactor = 1.2; // Sedentary
-    if (sessionsPerWeek >= 1 && sessionsPerWeek < 3) {
-      activityFactor = 1.375; // Lightly Active
-    } else if (sessionsPerWeek >= 3 && sessionsPerWeek < 5) {
-      activityFactor = 1.55; // Moderately Active
-    } else if (sessionsPerWeek >= 5) {
-      activityFactor = 1.725; // Very Active
-    }
+    const sessionsPerWeek = sessionsPerWeekFrom(workouts);
+    const activityFactor = activityFactorFor(sessionsPerWeek);
 
     const tdee = bmr * activityFactor;
 
