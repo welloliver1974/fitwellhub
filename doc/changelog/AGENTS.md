@@ -2,6 +2,17 @@
 
 Registro de ações realizadas por agentes autônomos (IA) no projeto FitWell Hub.
 
+## [20/12/2026] - Hermes (Histórico de alimentos não recicla mais densidade errada)
+
+- **Problema**: a camada `Histórico` de `resolveFoodItemWithLibrary` pegava a última linha de `meal_items` com `ilike %query%` e reescalava pela grama. Se aquela linha tinha densidade errada (ex.: pipoca gravada a 56 kcal/100 g em 04/10/2026, mini sonho a 225, pão francês a 82), todo lançamento novo com nome parecido herdava o erro. Em 20/12/2026 isso subestimou o dia da Sílvia em ~450 kcal (pipoca 25 vs 173, trufa 85 vs 136, pão 49 vs 182, 3 mini sonhos 240 vs 340).
+- **Correção**: novo módulo `src/lib/food-match.ts` (sem imports, 14 testes) e uso em `src/server-fns/telegram.functions.ts`:
+  - `isPlausibleReference`: rejeita linha cuja densidade (kcal/100 g) cai fora da faixa do grupo (pipoca 300–650, pão 170–460, sonho 250–480, bolo 230–600, doce assado 200–600, bombom/trufa/chocolate/wafer/biscoito 330–680, sorvete 60–360, bebidas 0–250) ou cujos macros não fecham com as kcal (4P+4C+9F, tolerância 20% ou 25 kcal).
+  - `pickHistoryCandidate`: entre até 10 linhas do `ilike`, descarta as implausíveis, prefere nome idêntico normalizado e depois pontua por tokens (núcleo igual, sem modificador divergente — sem açúcar ≠ com açúcar).
+  - `reconcileCalories`: quando a fonte devolve macros que fecham entre si mas a kcal não (ex.: 25 kcal com 0,9P/3,6C/0,9G = 26), usa a kcal das macros. Aplicado também ao fallback e à resposta da IA no mesmo arquivo.
+  - `favorite_foods` passa pela mesma trava (mesma função, `limit(10)`).
+- **Validação**: `src/lib/food-match.test.ts` 14/14; suíte `src/lib` 181 testes passando; `tsc` sem erro novo (147 linhas de erro antigas, nenhuma em `food-match.ts`). Em produção, `search_food "pipoca sem óleo pipoqueira" 45 g` passou a devolver 174 kcal (antes 25) e `"3 mini sonhos" 100 g` 330 kcal (antes 240).
+- **Deploy**: https://fitwellhub.welloliver.workers.dev — Version ID `1ef755e3-091d-43bc-8df2-b03e5d15a804`. O `dist/server/wrangler.json` gerado pelo build trouxe `legacy_env: true`, rejeitado pelo wrangler 4.176; removido do JSON antes do deploy (o arquivo é gerado de novo a cada build).
+
 ## [09/11/2026] - Codex (Cabeçalho responsivo na tela de treino)
 
 - **Problema**: em celulares, o título do treino e os controles do cabeçalho disputavam a mesma linha, fazendo o botão “Exercício” ultrapassar a largura disponível; ocorria também no Treino C.

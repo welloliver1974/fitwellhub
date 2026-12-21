@@ -22,6 +22,7 @@ import {
   type GeneratedRoutine,
 } from "@/lib/workout-ai-utils";
 import { isCardioExercise } from "@/lib/cardio-utils";
+import { pickHistoryCandidate, reconcileCalories } from "@/lib/food-match";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -217,16 +218,17 @@ export async function resolveFoodItemWithLibrary(
   const g = grams > 0 ? grams : 100;
 
   // 1. Verificar Favoritos do Usuário
+  // Mesma trava do histórico: favorito com densidade implausível é ignorado.
   try {
     const { data: favs } = await supabase
       .from("favorite_foods")
       .select("name, grams, calories, protein_g, carbs_g, fat_g")
       .eq("user_id", userId)
       .ilike("name", `%${cleanQuery}%`)
-      .limit(1);
+      .limit(10);
 
-    if (favs && favs.length > 0) {
-      const fav = favs[0];
+    const fav = pickHistoryCandidate(favs as any, cleanQuery);
+    if (fav) {
       const refG = Number(fav.grams) || 100;
       const ratio = g / refG;
       return {
@@ -244,17 +246,20 @@ export async function resolveFoodItemWithLibrary(
   }
 
   // 2. Verificar Histórico Recente do Usuário
+  // Só aceita linha de histórico com densidade plausível e macros coerentes; senão
+  // cai para a próxima camada. Ver src/lib/food-match.ts (crime: densidade errada
+  // reciclada para sempre em todo lançamento novo com nome parecido).
   try {
     const { data: recents } = await supabase
       .from("meal_items")
-      .select("name, grams, calories, protein_g, carbs_g, fat_g")
+      .select("name, grams, calories, protein_g, carbs_g, fat_g, created_at")
       .eq("user_id", userId)
       .ilike("name", `%${cleanQuery}%`)
       .order("created_at", { ascending: false })
-      .limit(1);
+      .limit(10);
 
-    if (recents && recents.length > 0) {
-      const rec = recents[0];
+    const rec = pickHistoryCandidate(recents as any, cleanQuery);
+    if (rec) {
       const refG = Number(rec.grams) || 100;
       const ratio = g / refG;
       return {
@@ -301,13 +306,16 @@ export async function resolveFoodItemWithLibrary(
 
   // Se já tiver macros passados por fallback válido
   if (fallbackMacros && fallbackMacros.calories !== undefined) {
+    const p = Math.round(Number(fallbackMacros.protein_g || 0) * 10) / 10;
+    const c = Math.round(Number(fallbackMacros.carbs_g || 0) * 10) / 10;
+    const f = Math.round(Number(fallbackMacros.fat_g || 0) * 10) / 10;
     return {
       name: cleanQuery,
       grams: g,
-      calories: Math.round(Number(fallbackMacros.calories || 0)),
-      protein_g: Math.round(Number(fallbackMacros.protein_g || 0) * 10) / 10,
-      carbs_g: Math.round(Number(fallbackMacros.carbs_g || 0) * 10) / 10,
-      fat_g: Math.round(Number(fallbackMacros.fat_g || 0) * 10) / 10,
+      calories: reconcileCalories(Number(fallbackMacros.calories || 0), p, c, f),
+      protein_g: p,
+      carbs_g: c,
+      fat_g: f,
       source: "Tabela TACO/IA",
     };
   }
@@ -361,13 +369,16 @@ export async function resolveFoodItemWithLibrary(
       const call = json.choices?.[0]?.message?.tool_calls?.[0];
       if (call) {
         const args = JSON.parse(call.function.arguments);
+        const p = Math.round(Number(args.protein_g || 0) * 10) / 10;
+        const c = Math.round(Number(args.carbs_g || 0) * 10) / 10;
+        const f = Math.round(Number(args.fat_g || 0) * 10) / 10;
         return {
           name: args.name || cleanQuery,
           grams: g,
-          calories: Math.round(Number(args.calories || 0)),
-          protein_g: Math.round(Number(args.protein_g || 0) * 10) / 10,
-          carbs_g: Math.round(Number(args.carbs_g || 0) * 10) / 10,
-          fat_g: Math.round(Number(args.fat_g || 0) * 10) / 10,
+          calories: reconcileCalories(Number(args.calories || 0), p, c, f),
+          protein_g: p,
+          carbs_g: c,
+          fat_g: f,
           source: "Tabela TACO/IA",
         };
       }
